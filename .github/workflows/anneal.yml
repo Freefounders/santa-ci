@@ -1,5 +1,7 @@
 name: anneal-grind
 on: workflow_dispatch
+permissions:
+  contents: write
 concurrency:
   group: anneal-grind
   cancel-in-progress: false
@@ -10,23 +12,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5]
     steps:
-      - name: clone private
+      - uses: actions/checkout@v4
+      - name: unpack
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          DATA_KEY: ${{ secrets.DATA_KEY }}
         run: |
-          git clone -q https://x-access-token:$GH_TOKEN@github.com/Assistentus/santa26-anneal.git repo
-          cd repo
-          chmod +x tri/exp/grind_hunter/bin/anneal
-          mkdir -p tri/exp/grind_hunter/res tri/exp/grind_hunter/wins tri/reganneal_out
-          git log --oneline -1 | cut -c1-50
+          python3 .ci_blob.py unpack .blob.txt repo
+          chmod +x repo/tri/exp/grind_hunter/bin/anneal
+          mkdir -p repo/tri/exp/grind_hunter/res repo/tri/exp/grind_hunter/wins repo/tri/reganneal_out
       - name: grind
         timeout-minutes: 320
         run: |
           cd repo
           GRIND_ROOT=$PWD python3 tri/exp/grind_hunter/grind.py tri/exp/grind_hunter/work/fr1.txt 1500 2 $((17100001 + ${{ matrix.shard }} * 100000)) fr${{ matrix.shard }} > /tmp/grind.log 2>&1 || true
-      - name: publish results to private repo
+      - name: publish encrypted results
         if: always()
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
         run: |
-          python3 repo/tri/exp/gha_farm/friend_publish.py repo g2_${{ github.run_id }} ${{ matrix.shard }}
+          python3 .ci_blob.py pack repo out_${{ github.run_id }}_${{ matrix.shard }}.txt
+          git add out_${{ github.run_id }}_${{ matrix.shard }}.txt
+          git -c user.name=ci -c user.email=ci@local commit -qm "out ${{ github.run_id }} ${{ matrix.shard }} [skip ci]" || true
+          for i in 1 2 3; do git push -q origin HEAD && break; git pull -q --rebase; sleep 2; done
