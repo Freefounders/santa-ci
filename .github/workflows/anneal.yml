@@ -24,15 +24,27 @@ jobs:
           mkdir -p repo/tri/exp/grind_hunter/res repo/tri/exp/grind_hunter/wins repo/tri/reganneal_out
       - name: grind
         timeout-minutes: 320
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
         run: |
-          cd repo
-          GRIND_ROOT=$PWD python3 tri/exp/grind_hunter/grind.py tri/exp/grind_hunter/work/fr1.txt 1500 2 $((17100001 + ${{ matrix.shard }} * 100000)) fr${{ matrix.shard }} > /tmp/grind.log 2>&1 || true
+          (cd repo && GRIND_ROOT=$PWD python3 tri/exp/grind_hunter/grind.py tri/exp/grind_hunter/work/fr1.txt 1500 2 $((17100001 + ${{ matrix.shard }} * 100000)) fr${{ matrix.shard }} > /tmp/grind.log 2>&1; echo $? > /tmp/rc) &
+          GP=$!
+          while kill -0 $GP 2>/dev/null; do
+            sleep 480
+            if ls repo/tri/reganneal_out/*.json >/dev/null 2>&1; then
+              python3 .ci_blob.py pack repo out_${{ github.run_id }}_${{ matrix.shard }}.txt || true
+              git add out_${{ github.run_id }}_${{ matrix.shard }}.txt || true
+              git -c user.name=ci -c user.email=ci@local commit -qm "partial out ${{ github.run_id }} ${{ matrix.shard }} [skip ci]" || true
+              for i in 1 2 3; do git push -q origin HEAD && break; git pull -q --rebase || true; sleep 2; done
+            fi
+          done
+          wait $GP || true
       - name: publish encrypted results
         if: always()
         env:
           DATA_KEY: ${{ secrets.DATA_KEY }}
         run: |
-          python3 .ci_blob.py pack repo out_${{ github.run_id }}_${{ matrix.shard }}.txt
-          git add out_${{ github.run_id }}_${{ matrix.shard }}.txt
+          python3 .ci_blob.py pack repo out_${{ github.run_id }}_${{ matrix.shard }}.txt || true
+          git add out_${{ github.run_id }}_${{ matrix.shard }}.txt || true
           git -c user.name=ci -c user.email=ci@local commit -qm "out ${{ github.run_id }} ${{ matrix.shard }} [skip ci]" || true
-          for i in 1 2 3; do git push -q origin HEAD && break; git pull -q --rebase; sleep 2; done
+          for i in 1 2 3; do git push -q origin HEAD && break; git pull -q --rebase || true; sleep 2; done
